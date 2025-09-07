@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Complete Authentication System</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        .toast-enter {
+            transform: translateX(100%);
+            opacity: 0;
+        }
+        .toast-enter-active {
+            transform: translateX(0);
+            opacity: 1;
+            transition: all 0.3s ease-in-out;
+        }
+        .toast-exit {
+            transform: translateX(0);
+            opacity: 1;
+        }
+        .toast-exit-active {
+            transform: translateX(100%);
+            opacity: 0;
+            transition: all 0.3s ease-in-out;
+        }
+        .fade-in {
+            animation: fadeIn 0.3s ease-in-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3498db;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div id="root" class="min-h-screen"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useContext, createContext, useCallback } = React;
+
+        // Auth Context for State Management
+        const AuthContext = createContext();
+
+        // Mock API Service
+        const mockApi = {
+            users: JSON.parse(localStorage.getItem('mockUsers') || '[]'),
+            
+            saveUsers() {
+                localStorage.setItem('mockUsers', JSON.stringify(this.users));
+            },
+
+            async signUp(userData) {
+                return new Promise((resolve, reject) => {
+                    setTimeout(() => {
+                        const existingUser = this.users.find(u => u.email === userData.email);
+                        if (existingUser) {
+                            reject({ message: 'User already exists' });
+                        } else {
+                            const newUser = {
+                                id: Date.now(),
+                                username: userData.username,
+                                email: userData.email,
+                                password: userData.password,
+                                isVerified: false,
+                                verificationToken: Math.random().toString(36).substring(2, 15)
+                            };
+                            this.users.push(newUser);
+                            this.saveUsers();
+                            resolve({ message: 'User created successfully' });
+                        }
+                    }, 1000);
+                });
+            },
+
+            async signIn(email, password) {
+                return new Promise((resolve, reject) => {
+                    setTimeout(() => {
+                        const user = this.users.find(u => u.email === email && u.password === password);
+                        if (!user) {
+                            reject({ message: 'Invalid credentials' });
+                        } else if (!user.isVerified) {
+                            reject({ message: 'Please verify your email first' });
+                        } else {
+                            const token = Math.random().toString(36).substring(2, 15);
+                            resolve({
+                                token,
+                                user: { id: user.id, username: user.username, email: user.email }
+                            });
+                        }
+                    }, 1000);
+                });
+            },
+
+            async verifyEmail(token) {
+                return new Promise((resolve, reject) => {
+                    setTimeout(() => {
+                        const user = this.users.find(u => u.verificationToken === token);
+                        if (!user) {
+                            reject({ message: 'Invalid verification token' });
+                        } else {
+                            user.isVerified = true;
+                            this.saveUsers();
+                            resolve({ message: 'Email verified successfully' });
+                        }
+                    }, 1000);
+                });
+            },
+
+            async resetPassword(email) {
+                return new Promise((resolve, reject) => {
+                    setTimeout(() => {
+                        const user = this.users.find(u => u.email === email);
+                        if (!user) {
+                            reject({ message: 'User not found' });
+                        } else {
+                            user.resetToken = Math.random().toString(36).substring(2, 15);
+                            this.saveUsers();
+                            resolve({ message: 'Password reset link sent to your email' });
+                        }
+                    }, 1000);
+                });
+            }
+        };
+
+        // Toast Notification Component
+        const Toast = ({ message, type, onClose }) => {
+            useEffect(() => {
+                const timer = setTimeout(onClose, 4000);
+                return () => clearTimeout(timer);
+            }, [onClose]);
+
+            const bgColor = type === 'success' ? 'bg-green-500' : 'bg-red-500';
+
+            return (
+                <div className={`fixed top-4 right-4 ${bgColor} text-white px-6 py-3 rounded-lg shadow-lg z-50 fade-in`}>
+                    <div className="flex items-center space-x-2">
+                        <i className={`fas ${type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle'}`}></i>
+                        <span>{message}</span>
+                        <button onClick={onClose} className="ml-2">
+                            <i className="fas fa-times"></i>
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        // Loading Spinner Component
+        const Spinner = () => (
+            <div className="spinner mx-auto"></div>
+        );
+
+        // Input Component with Validation
+        const Input = ({ label, type, value, onChange, error, ...props }) => {
+            return (
+                <div className="mb-4">
+                    <label className="block text-sm font-medium mb-2 dark:text-gray-300">
+                        {label}
+                    </label>
+                    <input
+                        type={type}
+                        value={value}
+                        onChange={onChange}
+                        className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white ${
+                            error ? 'border-red-500' : 'border-gray-300'
+                        }`}
+                        {...props}
+                    />
+                    {error && <p className="text-red-500 text-sm mt-1">{error}</p>}
+                </div>
+            );
+        };
+
+        // Button Component
+        const Button = ({ children, variant = 'primary', loading, ...props }) => {
+            const baseClasses = 'px-6 py-2 rounded-lg font-medium transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed';
+            const variantClasses = {
+                primary: 'bg-blue-600 hover:bg-blue-700 text-white',
+                secondary: 'bg-gray-600 hover:bg-gray-700 text-white',
+                outline: 'border border-gray-300 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-700 dark:text-gray-300'
+            };
+
+            return (
+                <button
+                    className={`${baseClasses} ${variantClasses[variant]} flex items-center justify-center space-x-2`}
+                    disabled={loading}
+                    {...props}
+                >
+                    {loading && <Spinner />}
+                    <span>{children}</span>
+                </button>
+            );
+        };
+
+        // Sign Up Component
+        const SignUp = ({ onNavigate }) => {
+            const [formData, setFormData] = useState({
+                username: '',
+                email: '',
+                password: '',
+                confirmPassword: ''
+            });
+            const [errors, setErrors] = useState({});
+            const [loading, setLoading] = useState(false);
+            const { showToast } = useContext(AuthContext);
+
+            const validateForm = () => {
+                const newErrors = {};
+
+                if (!formData.username.trim()) {
+                    newErrors.username = 'Username is required';
+                } else if (formData.username.length < 3) {
+                    newErrors.username = 'Username must be at least 3 characters';
+                }
+
+                if (!formData.email.trim()) {
+                    newErrors.email = 'Email is required';
+                } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
+                    newErrors.email = 'Email is invalid';
+                }
+
+                if (!formData.password) {
+                    newErrors.password = 'Password is required';
+                } else if (formData.password.length < 6) {
+                    newErrors.password = 'Password must be at least 6 characters';
+                } else if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(formData.password)) {
+                    newErrors.password = 'Password must contain uppercase, lowercase, and number';
+                }
+
+                if (formData.password !== formData.confirmPassword) {
+                    newErrors.confirmPassword = 'Passwords do not match';
+                }
+
+                setErrors(newErrors);
+                return Object.keys(newErrors).length === 0;
+            };
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!validateForm()) return;
+
+                setLoading(true);
+                try {
+                    await mockApi.signUp(formData);
+                    showToast('Account created! Check your email for verification link.', 'success');
+                    setTimeout(() => onNavigate('signin'), 2000);
+                } catch (error) {
+                    showToast(error.message, 'error');
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const handleChange = (field) => (e) => {
+                setFormData(prev => ({ ...prev, [field]: e.target.value }));
+                if (errors[field]) {
+                    setErrors(prev => ({ ...prev, [field]: '' }));
+                }
+            };
+
+            return (
+                <div className="max-w-md mx-auto fade-in">
+                    <div className="text-center mb-8">
+                        <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Create Account</h1>
+                        <p className="text-gray-600 dark:text-gray-400 mt-2">Join us today and get started</p>
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <Input
+                            label="Username"
+                            type="text"
+                            value={formData.username}
+                            onChange={handleChange('username')}
+                            error={errors.username}
+                            placeholder="Enter your username"
+                        />
+
+                        <Input
+                            label="Email"
+                            type="email"
+                            value={formData.email}
+                            onChange={handleChange('email')}
+                            error={errors.email}
+                            placeholder="Enter your email"
+                        />
+
+                        <Input
+                            label="Password"
+                            type="password"
+                            value={formData.password}
+                            onChange={handleChange('password')}
+                            error={errors.password}
+                            placeholder="Enter your password"
+                        />
+
+                        <Input
+                            label="Confirm Password"
+                            type="password"
+                            value={formData.confirmPassword}
+                            onChange={handleChange('confirmPassword')}
+                            error={errors.confirmPassword}
+                            placeholder="Confirm your password"
+                        />
+
+                        <Button type="submit" loading={loading} className="w-full">
+                            Create Account
+                        </Button>
+                    </form>
+
+                    <div className="mt-6 text-center">
+                        <p className="text-gray-600 dark:text-gray-400">
+                            Already have an account?{' '}
+                            <button
+                                onClick={() => onNavigate('signin')}
+                                className="text-blue-600 hover:text-blue-700 font-medium"
+                            >
+                                Sign in
+                            </button>
+                        </p>
+                    </div>
+                </div>
+            );
+        };
+
+        // Sign In Component
+        const SignIn = ({ onNavigate }) => {
+            const [formData, setFormData] = useState({ email: '', password: '' });
+            const [errors, setErrors] = useState({});
+            const [loading, setLoading] = useState(false);
+            const { login, showToast } = useContext(AuthContext);
+
+            const validateForm = () => {
+                const newErrors = {};
+                if (!formData.email.trim()) newErrors.email = 'Email is required';
+                if (!formData.password) newErrors.password = 'Password is required';
+                setErrors(newErrors);
+                return Object.keys(newErrors).length === 0;
+            };
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!validateForm()) return;
+
+                setLoading(true);
+                try {
+                    const response = await mockApi.signIn(formData.email, formData.password);
+                    login(response.token, response.user);
+                    showToast('Successfully signed in!', 'success');
+                } catch (error) {
+                    showToast(error.message, 'error');
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const handleChange = (field) => (e) => {
+                setFormData(prev => ({ ...prev, [field]: e.target.value }));
+                if (errors[field]) {
+                    setErrors(prev => ({ ...prev, [field]: '' }));
+                }
+            };
+
+            return (
+                <div className="max-w-md mx-auto fade-in">
+                    <div className="text-center mb-8">
+                        <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Welcome Back</h1>
+                        <p className="text-gray-600 dark:text-gray-400 mt-2">Sign in to your account</p>
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <Input
+                            label="Email"
+                            type="email"
+                            value={formData.email}
+                            onChange={handleChange('email')}
+                            error={errors.email}
+                            placeholder="Enter your email"
+                        />
+
+                        <Input
+                            label="Password"
+                            type="password"
+                            value={formData.password}
+                            onChange={handleChange('password')}
+                            error={errors.password}
+                            placeholder="Enter your password"
+                        />
+
+                        <div className="flex justify-between items-center">
+                            <label className="flex items-center">
+                                <input type="checkbox" className="mr-2" />
+                                <span className="text-sm text-gray-600 dark:text-gray-400">Remember me</span>
+                            </label>
+                            <button
+                                type="button"
+                                onClick={() => onNavigate('forgot-password')}
+                                className="text-sm text-blue-600 hover:text-blue-700"
+                            >
+                                Forgot password?
+                            </button>
+                        </div>
+
+                        <Button type="submit" loading={loading} className="w-full">
+                            Sign In
+                        </Button>
+                    </form>
+
+                    <div className="mt-6 text-center">
+                        <p className="text-gray-600 dark:text-gray-400">
+                            Don't have an account?{' '}
+                            <button
+                                onClick={() => onNavigate('signup')}
+                                className="text-blue-600 hover:text-blue-700 font-medium"
+                            >
+                                Sign up
+                            </button>
+                        </p>
+                    </div>
+                </div>
+            );
+        };
+
+        // Email Verification Component
+        const EmailVerification = ({ token, onNavigate }) => {
+            const [status, setStatus] = useState('loading');
+            const [message, setMessage] = useState('');
+            const { showToast } = useContext(AuthContext);
+
+            useEffect(() => {
+                const verifyEmail = async () => {
+                    if (!token) {
+                        setStatus('error');
+                        setMessage('Invalid verification link');
+                        return;
+                    }
+
+                    try {
+                        const response = await mockApi.verifyEmail(token);
+                        setStatus('success');
+                        setMessage(response.message);
+                        showToast('Email verified successfully!', 'success');
+                    } catch (error) {
+                        setStatus('error');
+                        setMessage(error.message);
+                        showToast(error.message, 'error');
+                    }
+                };
+
+                verifyEmail();
+            }, [token, showToast]);
+
+            return (
+                <div className="max-w-md mx-auto text-center fade-in">
+                    <div className="mb-8">
+                        {status === 'loading' && (
+                            <>
+                                <div className="text-6xl mb-4">
+                                    <Spinner />
+                                </div>
+                                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Verifying Email</h1>
+                                <p className="text-gray-600 dark:text-gray-400 mt-2">Please wait while we verify your email...</p>
+                            </>
+                        )}
+
+                        {status === 'success' && (
+                            <>
+                                <div className="text-6xl text-green-500 mb-4">
+                                    <i className="fas fa-check-circle"></i>
+                                </div>
+                                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Email Verified!</h1>
+                                <p className="text-gray-600 dark:text-gray-400 mt-2">{message}</p>
+                            </>
+                        )}
+
+                        {status === 'error' && (
+                            <>
+                                <div className="text-6xl text-red-500 mb-4">
+                                    <i className="fas fa-times-circle"></i>
+                                </div>
+                                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Verification Failed</h1>
+                                <p className="text-gray-600 dark:text-gray-400 mt-2">{message}</p>
+                            </>
+                        )}
+                    </div>
+
+                    <div className="space-y-4">
+                        {status === 'success' && (
+                            <Button onClick={() => onNavigate('signin')} className="w-full">
+                                Continue to Sign In
+                            </Button>
+                        )}
+
+                        {status === 'error' && (
+                            <div className="space-y-2">
+                                <Button onClick={() => onNavigate('signin')} className="w-full">
+                                    Go to Sign In
+                                </Button>
+                                <Button onClick={() => onNavigate('signup')} variant="outline" className="w-full">
+                                    Create New Account
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // Forgot Password Component
+        const ForgotPassword = ({ onNavigate }) => {
+            const [email, setEmail] = useState('');
+            const [loading, setLoading] = useState(false);
+            const [sent, setSent] = useState(false);
+            const { showToast } = useContext(AuthContext);
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!email) {
+                    showToast('Please enter your email address', 'error');
+                    return;
+                }
+
+                setLoading(true);
+                try {
+                    await mockApi.resetPassword(email);
+                    setSent(true);
+                    showToast('Password reset link sent to your email', 'success');
+                } catch (error) {
+                    showToast(error.message, 'error');
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            if (sent) {
+                return (
+                    <div className="max-w-md mx-auto text-center fade-in">
+                        <div className="text-6xl text-blue-500 mb-4">
+                            <i className="fas fa-envelope"></i>
+                        </div>
+                        <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">Check Your Email</h1>
+                        <p className="text-gray-600 dark:text-gray-400 mb-6">
+                            We've sent a password reset link to {email}
+                        </p>
+                        <Button onClick={() => onNavigate('signin')} className="w-full">
+                            Back to Sign In
+                        </Button>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="max-w-md mx-auto fade-in">
+                    <div className="text-center mb-8">
+                        <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Reset Password</h1>
+                        <p className="text-gray-600 dark:text-gray-400 mt-2">
+                            Enter your email and we'll send you a reset link
+                        </p>
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <Input
+                            label="Email"
+                            type="email"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="Enter your email"
+                        />
+
+                        <Button type="submit" loading={loading} className="w-full">
+                            Send Reset Link
+                        </Button>
+                    </form>
+
+                    <div className="mt-6 text-center">
+                        <button
+                            onClick={() => onNavigate('signin')}
+                            className="text-blue-600 hover:text-blue-700 font-medium"
+                        >
+                            Back to Sign In
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        // Dashboard/Protected Component
+        const Dashboard = () => {
+            const { user, logout } = useContext(AuthContext);
+
+            return (
+                <div className="max-w-4xl mx-auto fade-in">
+                    <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-6 mb-6">
+                        <div className="flex justify-between items-center mb-6">
+                            <div>
+                                <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
+                                    Welcome, {user?.username}!
+                                </h1>
+                                <p className="text-gray-600 dark:text-gray-400 mt-1">
+                                    You're successfully authenticated
+                                </p>
+                            </div>
+                            <Button onClick={logout} variant="secondary">
+                                <i className="fas fa-sign-out-alt mr-2"></i>
+                                Sign Out
+                            </Button>
+                        </div>
+
+                        <div className="grid md:grid-cols-3 gap-6">
+                            <div className="bg-blue-50 dark:bg-blue-900 p-4 rounded-lg">
+                                <div className="flex items-center">
+                                    <i className="fas fa-user text-blue-500 text-2xl mr-3"></i>
+                                    <div>
+                                        <h3 className="font-semibold text-gray-900 dark:text-white">Profile</h3>
+                                        <p className="text-sm text-gray-600 dark:text-gray-400">Manage your account</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-green-50 dark:bg-green-900 p-4 rounded-lg">
+                                <div className="flex items-center">
+                                    <i className="fas fa-cog text-green-500 text-2xl mr-3"></i>
+                                    <div>
+                                        <h3 className="font-semibold text-gray-900 dark:text-white">Settings</h3>
+                                        <p className="text-sm text-gray-600 dark:text-gray-400">Configure preferences</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-purple-50 dark:bg-purple-900 p-4 rounded-lg">
+                                <div className="flex items-center">
+                                    <i className="fas fa-chart-bar text-purple-500 text-2xl mr-3"></i>
+                                    <div>
+                                        <h3 className="font-semibold text-gray-900 dark:text-white">Analytics</h3>
+                                        <p className="text-sm text-gray-600 dark:text-gray-400">View your stats</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-6">
+                        <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-4">User Information</h2>
+                        <div className="space-y-3">
+                            <div className="flex justify-between">
+                                <span className="text-gray-600 dark:text-gray-400">Username:</span>
+                                <span className="font-medium text-gray-900 dark:text-white">{user?.username}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-gray-600 dark:text-gray-400">Email:</span>
+                                <span className="font-medium text-gray-900 dark:text-white">{user?.email}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-gray-600 dark:text-gray-400">Status:</span>
+                                <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+                                    <i className="fas fa-check-circle mr-1"></i>
+                                    Verified
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // Main App Component
+        const App = () => {
+            const [currentView, setCurrentView] = useState('signin');
+            const [user, setUser] = useState(null);
+            const [token, setToken] = useState(null);
+            const [darkMode, setDarkMode] = useState(localStorage.getItem('darkMode') === 'true');
+            const [toasts, setToasts] = useState([]);
+
+            useEffect(() => {
+                // Check for stored auth
+                const storedToken = localStorage.getItem('authToken');
+                const storedUser = localStorage.getItem('authUser');
+                if (storedToken && storedUser) {
+                    setToken(storedToken);
+                    setUser(JSON.parse(storedUser));
+                    setCurrentView('dashboard');
+                }
+
+                // Check URL for verification token
+                const urlParams = new URLSearchParams(window.location.search);
+                const verificationToken = urlParams.get('token');
+                if (verificationToken) {
+                    setCurrentView('verify');
+                    window.history.replaceState({}, document.title, window.location.pathname);
+                }
+            }, []);
+
+            useEffect(() => {
+                document.documentElement.classList.toggle('dark', darkMode);
+                localStorage.setItem('darkMode', darkMode.toString());
+            }, [darkMode]);
+
+            const login = (authToken, userData) => {
+                setToken(authToken);
+                setUser(userData);
+                localStorage.setItem('authToken', authToken);
+                localStorage.setItem('authUser', JSON.stringify(userData));
+                setCurrentView('dashboard');
+            };
+
+            const logout = () => {
+                setToken(null);
+                setUser(null);
+                localStorage.removeItem('authToken');
+                localStorage.removeItem('authUser');
+                setCurrentView('signin');
+                showToast('Successfully signed out', 'success');
+            };
+
+            const showToast = useCallback((message, type) => {
+                const id = Date.now();
+                setToasts(prev => [...prev, { id, message, type }]);
+            }, []);
+
+            const removeToast = useCallback((id) => {
+                setToasts(prev => prev.filter(toast => toast.id !== id));
+            }, []);
+
+            const toggleDarkMode = () => {
+                setDarkMode(prev => !prev);
+            };
+
+            const navigate = (view, data) => {
+                setCurrentView(view);
+            };
+
+            const authContextValue = {
+                user,
+                token,
+                login,
+                logout,
+                showToast
+            };
+
+            const renderView = () => {
+                if (user && token) {
+                    return <Dashboard />;
+                }
+
+                const urlParams = new URLSearchParams(window.location.search);
+                const verificationToken = urlParams.get('token');
+
+                switch (currentView) {
+                    case 'signup':
+                        return <SignUp onNavigate={navigate} />;
+                    case 'signin':
+                        return <SignIn onNavigate={navigate} />;
+                    case 'verify':
+                        return <EmailVerification token={verificationToken} onNavigate={navigate} />;
+                    case 'forgot-password':
+                        return <ForgotPassword onNavigate={navigate} />;
+                    default:
+                        return <SignIn onNavigate={navigate} />;
+                }
+            };
+
+            return (
+                <AuthContext.Provider value={authContextValue}>
+                    <div className={`min-h-screen transition-colors duration-200 ${darkMode ? 'dark' : ''}`}>
+                        <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+                            {/* Header */}
+                            <header className="bg-white dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700">
+                                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                                    <div className="flex justify-between items-center h-16">
+                                        <div className="flex items-center">
+                                            <i className="fas fa-shield-alt text-2xl text-blue-600 mr-3"></i>
+                                            <h1 className="text-xl font-bold text-gray-900 dark:text-white">
+                                                SecureAuth
+                                            </h1>
+                                        </div>
+                                        <button
+                                            onClick={toggleDarkMode}
+                                            className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                                        >
+                                            <i className={`fas ${darkMode ? 'fa-sun' : 'fa-moon'} text-gray-600 dark:text-gray-400`}></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </header>
+
+                            {/* Main Content */}
+                            <main className="py-12 px-4 sm:px-6 lg:px-8">
+                                {renderView()}
+                            </main>
+
+                            {/* Footer */}
+                            <footer className="bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 mt-auto">
+                                <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
+                                    <div className="text-center">
+                                        <p className="text-gray-600 dark:text-gray-400">
+                                            © 2024 SecureAuth. Built with React, Tailwind CSS, and modern web technologies.
+                                        </p>
+                                        <div className="mt-4 flex justify-center space-x-6">
+                                            <a href="#" className="text-gray-400 hover:text-gray-500">
+                                                <i className="fab fa-github text-xl"></i>
+                                            </a>
+                                            <a href="#" className="text-gray-400 hover:text-gray-500">
+                                                <i className="fab fa-twitter text-xl"></i>
+                                            </a>
+                                            <a href="#" className="text-gray-400 hover:text-gray-500">
+                                                <i className="fab fa-linkedin text-xl"></i>
+                                            </a>
+                                        </div>
+                                    </div>
+                                </div>
+                            </footer>
+                        </div>
+
+                        {/* Toast Notifications */}
+                        <div className="fixed top-4 right-4 space-y-2 z-50">
+                            {toasts.map(toast => (
+                                <Toast
+                                    key={toast.id}
+                                    message={toast.message}
+                                    type={toast.type}
+                                    onClose={() => removeToast(toast.id)}
+                                />
+                            ))}
+                        </div>
+                    </div>
+                </AuthContext.Provider>
+            );
+        };
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
